@@ -32,6 +32,24 @@
     </li>`;
   }
 
+  function blocoCupom() {
+    const c = carrinho.cupom;
+    if (c) {
+      return `<div class="cupom ${c.valido ? '' : 'cupom--parado'}">
+        <span><strong>${Ui.esc(c.codigo)}</strong><small>${Ui.esc(c.valido ? c.descricao : c.aviso)}</small></span>
+        <button class="item__remover" type="button" data-remover-cupom>Tirar</button>
+      </div>`;
+    }
+    return `<form class="campo" id="form-cupom" novalidate>
+      <label for="f-cupom">Cupom de desconto</label>
+      <div class="linha-form">
+        <input id="f-cupom" name="cupom" autocomplete="off" maxlength="20" placeholder="Ex.: ABACATE10">
+        <button class="btn btn--p btn--claro" type="submit">Aplicar</button>
+      </div>
+      <small class="campo__erro"></small>
+    </form>`;
+  }
+
   function renderizar() {
     if (!carrinho.itens.length) {
       main.innerHTML = Ui.vazio({
@@ -57,9 +75,10 @@
         </section>
         <aside class="painel resumo">
           <h2>Resumo</h2>
+          ${blocoCupom()}
           ${Ui.resumo(carrinho, { itens: false })}
           <a class="btn btn--bloco btn--grande" href="entrega.html" data-continuar ${bloqueado ? 'aria-disabled="true"' : ''}>Continuar para entrega</a>
-          <p class="resumo__seguro">${Ui.icone('escudo', 16)} Seus dados ficam protegidos</p>
+          <p class="resumo__seguro">${Ui.icone('escudo', 16)} Simulação: nada é vendido</p>
         </aside>
       </div>`;
   }
@@ -78,6 +97,30 @@
   Ui.ligarQtd(main, (qtd, caixa) => {
     const li = caixa.closest('.item');
     atualizar(li, () => Api.alterarQuantidade(li.dataset.id, qtd));
+  });
+
+  main.addEventListener('submit', async ev => {
+    if (ev.target.id !== 'form-cupom') return;
+    ev.preventDefault();
+    const campo = ev.target.elements.namedItem('cupom');
+    if (!campo.value.trim()) {
+      Ui.marcarErro(campo, 'Digite um cupom');
+      return;
+    }
+    try {
+      carrinho = await Ui.ocupado(Ui.$('button', ev.target), () => Api.aplicarCupom(campo.value));
+      renderizar();
+      Ui.toast('Cupom aplicado');
+    } catch (erro) {
+      Ui.marcarErro(campo, erro.message);
+    }
+  });
+
+  main.addEventListener('click', async ev => {
+    const botao = ev.target.closest('[data-remover-cupom]');
+    if (!botao) return;
+    carrinho = await Ui.ocupado(botao, () => Api.removerCupom());
+    renderizar();
   });
 
   // Sem login ninguém passa do carrinho.

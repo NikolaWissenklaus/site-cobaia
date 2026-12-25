@@ -10,6 +10,15 @@
   const ofertas = Ui.$('#ofertas');
   const destaques = Ui.$('#destaques');
 
+  // Depois do login ou do cadastro o hash fica sempre à vista aqui.
+  const conta = Ui.$('#conta-home');
+  function pintarConta() {
+    conta.hidden = !Auth.logado();
+    conta.innerHTML = Auth.logado() ? Ui.blocoUid() : '';
+  }
+  window.addEventListener('auth:mudou', pintarConta);
+  pintarConta();
+
   async function carregar() {
     ofertas.innerHTML = Ui.esqueletoCards(4);
     destaques.innerHTML = Ui.esqueletoCards(4);

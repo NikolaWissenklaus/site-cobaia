@@ -1,0 +1,425 @@
+VARIÁVEIS DISPONÍVEIS PARA O GA4
+Site: Abacate Mucho (simulação)
+
+O site ainda não tem dataLayer, gtag nem GTM. Esta lista mostra o que já existe
+no código para você montar a coleta. Tudo aqui pode ser testado no console.
+
+Resumo do que mais se usa:
+
+  consensimnao                   resposta dos cookies: 'sim', 'nao' ou undefined
+  uid                            hash do usuário logado ou undefined
+  CATALOGO                       lista de produtos
+  CATEGORIAS, LOJISTAS           nomes das categorias e dos lojistas
+  CUPONS                         cupons aceitos no carrinho
+  VENDA_EM_LOTE                  ids dos produtos com chat do vendedor
+  Api.obterCarrinho()            carrinho com totais (Promise)
+  Api.obterPedido(id)            pedido finalizado (Promise)
+  loja:mudou, auth:mudou, consentimento:mudou, cupom:resultado,
+  favoritos:mudou, frete:calculado, pedido:cancelado, pedido:recomprado,
+  lead:gerado
+                                 eventos disparados em window
+
+
+======================================================================
+1. CONSENTIMENTO
+======================================================================
+
+consensimnao
+  'sim'      aceitou os cookies
+  'nao'      recusou os cookies
+  undefined  ainda não respondeu (trate como recusa)
+
+  Fica no localStorage em abacatemucho:consensimnao e vale para todas as
+  páginas. O arquivo js/consentimento.js está no <head>. Coloque a tag do GA4
+  logo depois dele, assim a variável já existe quando a tag rodar.
+
+Consentimento.responder('sim')   muda a resposta por código
+
+  Quem respondeu 'nao' vê um lembrete em toda página e pode aceitar por ele.
+  Por isso a resposta pode mudar no meio da navegação: escute o evento abaixo.
+
+Evento: consentimento:mudou      ev.detail.consensimnao traz a nova resposta
+
+IMPORTANTE: hoje a variável só guarda a resposta. Ela não bloqueia nada
+sozinha. Quem respeita a escolha é a sua tag. Exemplo com Consent Mode:
+
+  window.dataLayer = window.dataLayer || [];
+  function gtag() { dataLayer.push(arguments); }
+
+  // antes do gtag('config', ...)
+  gtag('consent', 'default', {
+    analytics_storage: consensimnao === 'sim' ? 'granted' : 'denied',
+    ad_storage: 'denied',
+    ad_user_data: 'denied',
+    ad_personalization: 'denied'
+  });
+
+  window.addEventListener('consentimento:mudou', function () {
+    gtag('consent', 'update', {
+      analytics_storage: consensimnao === 'sim' ? 'granted' : 'denied'
+    });
+  });
+
+Com 'denied' o GA4 não grava cookies, mas a tag ainda manda pings sem cookie.
+Se quiser que nada seja enviado, só carregue a tag quando for 'sim'.
+
+
+======================================================================
+2. USUÁRIO
+======================================================================
+
+uid
+  SHA-256 do nome digitado (64 caracteres) ou undefined sem login.
+  Fica no localStorage em abacatemucho:uid. Use como user_id.
+  O mesmo nome sempre gera o mesmo hash. Maiúsculas fazem diferença.
+
+Auth.logado()                    true ou false
+Auth.entrar('nome')              faz login (Promise com o uid)
+Auth.cadastrar('nome')           faz cadastro (Promise com o uid)
+Auth.sair()                      faz logout
+Auth.sha256('texto')             só calcula o hash (Promise)
+
+Evento: auth:mudou
+  ev.detail.uid                  uid novo (undefined no logout)
+  ev.detail.acao                 'login', 'cadastro', 'logout' ou 'outra-aba'
+
+  window.addEventListener('auth:mudou', function (ev) {
+    if (ev.detail.acao === 'login') gtag('event', 'login', { method: 'nome' });
+    if (ev.detail.acao === 'cadastro') gtag('event', 'sign_up', { method: 'nome' });
+  });
+
+Páginas: conta.html (login) e conta.html?modo=cadastro (cadastro)
+Formulários: #form-login e #form-cadastro
+
+
+======================================================================
+3. PRODUTO
+======================================================================
+
+CATALOGO é a lista original. Cada produto tem:
+
+  Campo          Exemplo                      Parâmetro do GA4
+  id             'kiwi'                       item_id
+  nome           'Kiwi Hayward'               item_name
+  categoria      'verdes'                     item_category
+  lojista        'grande-vegan'               affiliation
+  preco          15.9                         price
+  precoAntigo    22.9 (só em oferta)          discount = precoAntigo - preco
+  unidade        'kg'                         item_variant (sugestão)
+  estoque        9                            (parâmetro personalizado)
+  origem         'Farroupilha, RS'            (parâmetro personalizado)
+  selo           'Orgânico' (só em alguns)    (parâmetro personalizado)
+  descricao, conservacao, emoji, filtro       (não costumam ir para o GA4)
+
+O estoque de CATALOGO não muda. O estoque atual vem da Api.
+
+Produto da página produto.html:
+
+  var id = new URLSearchParams(location.search).get('id');
+  var produto = CATALOGO.find(function (p) { return p.id === id; });
+
+Nomes por extenso:
+
+  CATEGORIAS[produto.categoria].nome          'Frutas verdes'
+  LOJISTAS[produto.lojista].nome              'Grande Vegan'
+  LOJISTAS[produto.lojista].selo              'Lojista parceiro'
+
+Promoções e conteúdo:
+
+  BANNERS    produtoId, tema, chamada, titulo, texto
+  ARTIGOS    id, titulo, chamada, resumo, leitura, tema, produtoId, convite
+
+Pela Api (Promise, com estoque atual):
+
+  Api.obterProduto('kiwi')       produto + noCarrinho (quantidade no carrinho)
+  Api.listarProdutos({ categoria, lojista, busca, ordem, soPromo })
+
+Favoritos (add_to_wishlist):
+
+  Api.listarFavoritos()          produtos favoritos (Promise)
+  Api.ehFavorito('kiwi')         true ou false, sem Promise
+
+  Evento: favoritos:mudou
+    ev.detail.acao               'adicionou' ou 'removeu'
+    ev.detail.produto            produto completo
+
+  window.addEventListener('favoritos:mudou', function (ev) {
+    if (ev.detail.acao !== 'adicionou') return;
+    gtag('event', 'add_to_wishlist', {
+      currency: 'BRL',
+      value: ev.detail.produto.preco,
+      items: [itemGa4(ev.detail.produto, 1)]     // função da seção 6
+    });
+  });
+
+Frete na página do produto (evento personalizado):
+
+  Evento: frete:calculado        só quando a pessoa clica em Calcular
+    ev.detail.produto            produto completo
+    ev.detail.quantidade         quantidade usada na conta
+    ev.detail.opcoes             lista de { id, nome, descricao, prazo, preco }
+
+  O CEP não vai no evento de propósito.
+
+Chat com o vendedor (generate_lead), em chat.html?id=melancia:
+
+  Simula a compra fechada fora do site, como na OLX. Não existe carrinho, pedido
+  nem purchase, só o lead. VENDA_EM_LOTE traz os ids com chat.
+  O chat exige login, então uid sempre existe quando o lead é gerado.
+
+  Evento: lead:gerado            quando a pessoa envia a mensagem
+    ev.detail.produto            produto completo
+    ev.detail.origem             'chat-lote'
+
+  window.addEventListener('lead:gerado', function (ev) {
+    gtag('event', 'generate_lead', {
+      lead_source: ev.detail.origem,
+      item_id: ev.detail.produto.id,             // parâmetro personalizado
+      item_name: ev.detail.produto.nome,         // parâmetro personalizado
+      affiliation: LOJISTAS[ev.detail.produto.lojista].nome
+    });
+  });
+
+  Não há value porque o preço do lote é combinado fora do site. Se quiser usar um
+  valor estimado, mande value junto com currency: 'BRL'.
+  O texto da mensagem não vai no evento: a pessoa pode escrever um dado pessoal.
+  Recarregar a página abre outra conversa, e enviar de novo gera outro lead.
+
+
+======================================================================
+4. CARRINHO
+======================================================================
+
+Api.obterCarrinho().then(function (carrinho) { ... })
+
+  carrinho.itens                    lista de itens
+  carrinho.itens[0].produto         produto completo (campos da seção 3)
+  carrinho.itens[0].quantidade      quantity
+  carrinho.itens[0].subtotal        preço x quantidade
+  carrinho.itens[0].semEstoque      true se passou do estoque
+  carrinho.quantidade               total de unidades
+  carrinho.subtotal                 soma dos produtos, sem frete (value)
+  carrinho.economia                 quanto as ofertas descontaram
+  carrinho.frete                    shipping (null antes de escolher a entrega)
+  carrinho.cupom                    null ou o cupom aplicado
+  carrinho.cupom.codigo             'ABACATE10' (coupon)
+  carrinho.cupom.valido             false se o subtotal ficou abaixo do mínimo
+  carrinho.descontoCupom            valor descontado pelo cupom
+  carrinho.descontoPix              5% no Pix, com Api.obterCarrinho('pix')
+  carrinho.desconto                 cupom + Pix
+  carrinho.total                    subtotal - desconto + frete
+  carrinho.parcelas                 lista de { vezes, valor }
+  carrinho.entrega                  null ou os dados da entrega
+  carrinho.entrega.metodo           'economica', 'expressa' ou 'retirada'
+  carrinho.entrega.opcao.nome       'Econômica' (shipping_tier)
+  carrinho.entrega.opcao.preco      valor do frete
+
+Api.resumoRapido()                  { quantidade, subtotal }, sem Promise
+
+Cupons para testar:
+
+  ABACATE10     10% de desconto
+  FRUTA15       R$ 15 de desconto, a partir de R$ 80
+  VERAO20       vencido, serve para testar o erro
+
+Evento: cupom:resultado
+  ev.detail.codigo                  código digitado, em maiúsculas
+  ev.detail.valido                  true ou false
+  ev.detail.motivo                  null, 'inexistente', 'vencido' ou 'valor-minimo'
+  ev.detail.desconto                valor descontado (0 se inválido)
+
+  O código inexistente é texto livre, a pessoa pode digitar qualquer coisa.
+  Para cupom inválido, prefira mandar só o motivo ao GA4.
+
+Evento: loja:mudou
+  Dispara quando o carrinho muda, mas também com cupom, favoritos, entrega,
+  pedido, pagamento, cancelamento e restauração da loja. Não diz o que mudou. Para add_to_cart
+  e remove_from_cart, use os cliques da seção 7 ou compare o carrinho antes e
+  depois.
+
+
+======================================================================
+5. PEDIDO (purchase)
+======================================================================
+
+Na página confirmacao.html?pedido=48213:
+
+  var id = new URLSearchParams(location.search).get('pedido');
+  Api.obterPedido(id).then(function (pedido) { ... });
+
+  pedido.id                         transaction_id
+  pedido.itens                      produto, quantidade e subtotal
+  pedido.quantidade                 total de unidades
+  pedido.subtotal                   soma dos produtos, sem descontos
+  pedido.cupom                      null ou { codigo, desconto... } (coupon)
+  pedido.descontoCupom              desconto do cupom
+  pedido.descontoPix                desconto do Pix
+  pedido.desconto                   cupom + Pix
+  pedido.economia                   desconto das ofertas
+  pedido.frete                      shipping
+  pedido.total                      valor final com frete
+  pedido.status                     'pago', 'aguardando' ou 'cancelado'
+  pedido.reembolsado                true se foi cancelado depois de pago
+  pedido.uid                        uid de quem comprou
+  pedido.criadoEm, pedido.pagoEm    datas em ISO (pagoEm pode ser null)
+  pedido.pagamento.forma            'cartao', 'pix' ou 'boleto' (payment_type)
+  pedido.pagamento.bandeira         'Visa' (só cartão)
+  pedido.pagamento.parcelas         1 a 6 (só cartão)
+  pedido.pagamento.valorParcela     valor da parcela (só cartão)
+  pedido.pagamento.expiraEm         só Pix
+  pedido.pagamento.vencimento       só boleto
+  pedido.entrega.opcao.nome         shipping_tier
+
+value do purchase: use pedido.subtotal - pedido.desconto. O GA4 pede o value
+sem o frete, que vai separado em shipping.
+
+Produto dentro do pedido tem só id, nome, categoria, lojista, emoji, filtro,
+preco e unidade. Não tem precoAntigo nem estoque.
+
+A confirmação pode ser recarregada. Mande sempre o transaction_id para o GA4
+descartar a compra repetida. Um pedido cancelado também abre nessa página:
+não mande purchase quando pedido.status for 'cancelado'.
+
+Api.listarPedidos()                 pedidos do usuário logado (Promise)
+
+Cancelamento (refund), em conta.html:
+
+  Evento: pedido:cancelado
+    ev.detail.reembolsado           true se o pedido já estava pago
+    ev.detail.pedido                pedido sem os dados pessoais
+
+  window.addEventListener('pedido:cancelado', function (ev) {
+    if (ev.detail.reembolsado) gtag('event', 'refund', parametrosCompra(ev.detail.pedido));
+  });
+
+Comprar de novo (add_to_cart), em conta.html:
+
+  Evento: pedido:recomprado
+    ev.detail.pedidoId              pedido de origem
+    ev.detail.itens                 [{ produto, quantidade }] que entraram
+
+
+======================================================================
+6. FUNÇÃO PRONTA PARA MONTAR OS ITEMS
+======================================================================
+
+  function itemGa4(produto, quantidade) {
+    var item = {
+      item_id: produto.id,
+      item_name: produto.nome,
+      item_brand: LOJISTAS[produto.lojista].nome,
+      affiliation: LOJISTAS[produto.lojista].nome,
+      item_category: CATEGORIAS[produto.categoria].nome,
+      item_variant: produto.unidade,
+      price: produto.preco,
+      quantity: quantidade || 1
+    };
+    if (produto.precoAntigo) {
+      item.discount = Math.round((produto.precoAntigo - produto.preco) * 100) / 100;
+    }
+    return item;
+  }
+
+  // exemplo: compra
+  function parametrosCompra(pedido) {
+    return {
+      transaction_id: pedido.id,
+      coupon: pedido.cupom ? pedido.cupom.codigo : undefined,
+      currency: 'BRL',
+      value: Math.round((pedido.subtotal - pedido.desconto) * 100) / 100,
+      shipping: pedido.frete,
+      items: pedido.itens.map(function (i) { return itemGa4(i.produto, i.quantidade); })
+    };
+  }
+
+  // gtag('event', 'purchase', parametrosCompra(pedido));
+
+No site a moeda é sempre BRL. Não existe imposto.
+
+
+======================================================================
+7. ONDE DISPARAR CADA EVENTO
+======================================================================
+
+  Evento GA4          Onde acontece no site
+  view_item_list      categoria.html, busca.html, lojista.html e home
+  select_item         clique em .card__link
+  view_promotion      home, banners em #banners .banner
+  select_promotion    clique em #banners .banner
+  view_item           produto.html?id=...
+  add_to_cart         clique em [data-adicionar] (o id do produto está no
+                      atributo), #adicionar ou #comprar (produto.html)
+  view_cart           carrinho.html
+  remove_from_cart    clique em [data-remover] (id em data-id do .item), ou
+                      quantidade menor nos botões [data-passo]
+  begin_checkout      clique em [data-continuar] (carrinho.html)
+  add_shipping_info   envio de #form-entrega (entrega.html)
+  add_payment_info    envio de #form-pagamento (pagamento.html)
+  purchase            confirmacao.html?pedido=...
+  search              busca.html?q=...  (search_term = parâmetro q)
+  login, sign_up      evento auth:mudou
+  add_to_wishlist     evento favoritos:mudou
+  refund              evento pedido:cancelado
+  generate_lead       evento lead:gerado (chat.html)
+                      O clique que abre o chat é em #chat-lote (produto.html). Sem
+                      login, o clique só abre o aviso de login
+
+Clique não é garantia de sucesso: o carrinho recusa item sem estoque, o checkout
+exige login e os formulários têm validação.
+
+
+======================================================================
+8. PARÂMETROS DE URL
+======================================================================
+
+  categoria.html      c        verdes ou vermelhas
+  produto.html        id       id do produto
+  chat.html           id       melancia ou melao
+  lojista.html        l        abacate-mucho, se-eu-quisesse, grande-vegan
+  busca.html          q        termo buscado
+  artigos.html        a        id do artigo (sem ele, mostra a lista)
+  conta.html          modo     cadastro (sem ele, mostra o login)
+  confirmacao.html    pedido   número do pedido
+
+
+======================================================================
+9. LEITURA SEM PROMISE (útil em variável do GTM)
+======================================================================
+
+Variável JavaScript personalizada do GTM não espera Promise. Nesse caso leia
+direto do localStorage:
+
+  function () {
+    var db = JSON.parse(localStorage.getItem('abacatemucho:db:v2') || 'null');
+    return db && db.carrinho.itens;
+  }
+
+  db.carrinho.itens     [{ produtoId, quantidade }]
+  db.carrinho.entrega   { contato, endereco, metodo } ou null
+  db.carrinho.cupom     código do cupom ou null
+  db.favoritos          ids dos produtos favoritos
+  db.pedidos            pedidos completos, do mais novo para o mais antigo
+  db.produtos           catálogo com o estoque atual
+
+Na primeira visita o banco só é criado quando a página monta, então pode vir
+null se a leitura for feita no <head>.
+
+
+======================================================================
+10. NÃO MANDE PARA O GA4
+======================================================================
+
+Estes campos existem no carrinho e no pedido, mas são dados pessoais. A política
+do Google proíbe enviar isso, e o aviso do site diz que não são coletados:
+
+  entrega.contato     nome, email, telefone, cpf
+  entrega.endereco    cep, rua, numero, complemento, bairro, cidade, uf
+  pagamento.titular   nome no cartão
+  pagamento.final     4 últimos dígitos do cartão
+
+Cuidado com a medição otimizada de formulários e com variáveis que leem o valor
+dos campos. O uid é só um hash: quem conhece o nome consegue refazer a conta,
+por isso o site pede um nome inventado.
+
+As variáveis produto, carrinho e pedido dos arquivos js/paginas/*.js são
+internas. Elas não aparecem em window, use os caminhos acima.

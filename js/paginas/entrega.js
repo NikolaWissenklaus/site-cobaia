@@ -32,23 +32,24 @@
       <div class="checkout">
         <form class="painel" id="form-entrega" novalidate>
           <h1 class="painel__titulo">Dados de entrega</h1>
+          <p class="aviso aviso--simulacao"><strong>Use dados falsos.</strong> Nada será entregue. O que você digitar fica só neste navegador, menos o CEP, que é consultado no ViaCEP para completar o endereço.</p>
 
           <h2 class="painel__sub">Quem vai receber</h2>
           <div class="campos">
-            ${Ui.campo({ nome: 'nome', rotulo: 'Nome completo', largura: 4, valor: c.nome, attrs: 'required minlength="3" autocomplete="name"', erro: 'Informe seu nome completo' })}
+            ${Ui.campo({ nome: 'nome', rotulo: 'Nome completo', largura: 4, valor: c.nome, attrs: 'required minlength="3" autocomplete="off"', erro: 'Informe seu nome completo' })}
             ${Ui.campo({ nome: 'cpf', rotulo: 'CPF', largura: 2, valor: c.cpf, attrs: 'required inputmode="numeric" pattern="\\d{3}\\.\\d{3}\\.\\d{3}-\\d{2}" placeholder="000.000.000-00"', erro: 'CPF precisa ter 11 dígitos' })}
-            ${Ui.campo({ nome: 'email', rotulo: 'E-mail', tipo: 'email', largura: 3, valor: c.email, attrs: 'required autocomplete="email" placeholder="voce@email.com"', erro: 'Informe um e-mail válido' })}
-            ${Ui.campo({ nome: 'telefone', rotulo: 'Celular', tipo: 'tel', largura: 3, valor: c.telefone, attrs: 'required autocomplete="tel" pattern="\\(\\d{2}\\) \\d{4,5}-\\d{4}" placeholder="(11) 90000-0000"', erro: 'Informe DDD e número' })}
+            ${Ui.campo({ nome: 'email', rotulo: 'E-mail', tipo: 'email', largura: 3, valor: c.email, attrs: 'required autocomplete="off" placeholder="teste@exemplo.com"', erro: 'Informe um e-mail válido' })}
+            ${Ui.campo({ nome: 'telefone', rotulo: 'Celular', tipo: 'tel', largura: 3, valor: c.telefone, attrs: 'required autocomplete="off" pattern="\\(\\d{2}\\) \\d{4,5}-\\d{4}" placeholder="(11) 90000-0000"', erro: 'Informe DDD e número' })}
           </div>
 
           <h2 class="painel__sub">Endereço</h2>
           <div class="campos">
-            ${Ui.campo({ nome: 'cep', rotulo: 'CEP', largura: 2, valor: e.cep ? e.cep.replace(/^(\d{5})(\d{3})$/, '$1-$2') : '', attrs: 'required inputmode="numeric" autocomplete="postal-code" pattern="\\d{5}-\\d{3}" placeholder="00000-000"', erro: 'CEP precisa ter 8 dígitos' })}
-            ${Ui.campo({ nome: 'rua', rotulo: 'Rua', largura: 4, valor: e.rua, attrs: 'required autocomplete="address-line1"' })}
+            ${Ui.campo({ nome: 'cep', rotulo: 'CEP', largura: 2, valor: e.cep ? e.cep.replace(/^(\d{5})(\d{3})$/, '$1-$2') : '', attrs: 'required inputmode="numeric" autocomplete="off" pattern="\\d{5}-\\d{3}" placeholder="00000-000"', erro: 'CEP precisa ter 8 dígitos' })}
+            ${Ui.campo({ nome: 'rua', rotulo: 'Rua', largura: 4, valor: e.rua, attrs: 'required autocomplete="off"' })}
             ${Ui.campo({ nome: 'numero', rotulo: 'Número', largura: 2, valor: e.numero, attrs: 'required inputmode="numeric"' })}
-            ${Ui.campo({ nome: 'complemento', rotulo: 'Complemento (opcional)', largura: 4, valor: e.complemento, attrs: 'autocomplete="address-line2" placeholder="Apto, bloco, referência"' })}
+            ${Ui.campo({ nome: 'complemento', rotulo: 'Complemento (opcional)', largura: 4, valor: e.complemento, attrs: 'autocomplete="off" placeholder="Apto, bloco, referência"' })}
             ${Ui.campo({ nome: 'bairro', rotulo: 'Bairro', largura: 2, valor: e.bairro, attrs: 'required' })}
-            ${Ui.campo({ nome: 'cidade', rotulo: 'Cidade', largura: 3, valor: e.cidade, attrs: 'required autocomplete="address-level2"' })}
+            ${Ui.campo({ nome: 'cidade', rotulo: 'Cidade', largura: 3, valor: e.cidade, attrs: 'required autocomplete="off"' })}
             <div class="campo c1">
               <label for="f-uf">UF</label>
               <select id="f-uf" name="uf" required>
@@ -153,7 +154,7 @@
   function atualizarResumo() {
     const opcao = opcoes.find(o => o.id === metodo);
     const previa = { ...carrinho, frete: opcao ? opcao.preco : null };
-    previa.total = previa.subtotal + (opcao ? opcao.preco : 0);
+    previa.total = previa.subtotal - previa.desconto + (opcao ? opcao.preco : 0);
     Ui.$('#resumo').innerHTML = Ui.resumo(previa, { freteVazio: 'Informe o CEP' });
   }
 

@@ -233,6 +233,19 @@ window.CATALOGO = [
   }
 ];
 
+// Produtos que também têm o chat com o vendedor, para compra em lote. Fica fora
+// do catálogo porque o banco do navegador guarda uma cópia dos produtos, e quem
+// já visitou a loja não receberia um campo novo.
+window.VENDA_EM_LOTE = ['melancia', 'melao'];
+
+// Cupons aceitos no carrinho. `minimo` é o subtotal exigido e `validade` é o
+// último dia de uso. O VERAO20 já venceu de propósito, para testar o erro.
+window.CUPONS = {
+  ABACATE10: { tipo: 'percentual', valor: 10, descricao: '10% de desconto' },
+  FRUTA15: { tipo: 'fixo', valor: 15, minimo: 80, descricao: 'R$ 15 de desconto' },
+  VERAO20: { tipo: 'percentual', valor: 20, validade: '2026-03-20', descricao: '20% de desconto' }
+};
+
 // Banners da home. Cada um leva direto para a página do produto em oferta;
 // preço e estoque vêm da API na hora de montar o carrossel.
 window.BANNERS = [

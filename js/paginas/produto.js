@@ -6,6 +6,9 @@
   const main = Ui.$('#conteudo');
   const id = Ui.param('id');
   let produto = null;
+  // CEP já calculado nesta página, para refazer a conta quando a quantidade muda.
+  let cepFrete = '';
+  let ultimaCotacao = 0;
 
   async function carregar() {
     try {
@@ -72,6 +75,7 @@
     Ui.$('#pdp').innerHTML = `
       <div class="pdp__galeria">
         ${Ui.selos(p)}
+        ${Ui.coracao(p)}
         ${Ui.foto(p)}
       </div>
       <div class="pdp__info">
@@ -87,6 +91,16 @@
 
         <div class="pdp__acoes">${acoes(p)}</div>
         <p class="pdp__nota">${p.noCarrinho ? `Você já tem ${p.noCarrinho} no carrinho. <a href="carrinho.html">Ver carrinho</a>` : ''}</p>
+        ${VENDA_EM_LOTE.includes(p.id) ? `<a class="btn btn--claro btn--bloco" id="chat-lote" href="chat.html?id=${p.id}">${Ui.icone('chat', 18)} Comprar em lote: falar com o vendedor</a>` : ''}
+
+        ${p.estoque ? `<form class="frete" id="form-frete" novalidate>
+          <label for="f-cep">${Ui.icone('caminhao', 18)} Calcular frete e prazo</label>
+          <div class="linha-form">
+            <input id="f-cep" name="cep" value="${Ui.esc(cepFrete)}" inputmode="numeric" autocomplete="off" placeholder="00000-000">
+            <button class="btn btn--p btn--claro" type="submit">Calcular</button>
+          </div>
+          <div id="frete-resultado" aria-live="polite"></div>
+        </form>` : ''}
 
         <p class="pdp__descricao">${Ui.esc(p.descricao)}</p>
         <dl class="ficha">
@@ -101,6 +115,45 @@
     const comprar = Ui.$('#comprar');
     if (adicionar) adicionar.addEventListener('click', () => colocarNoCarrinho(adicionar, false));
     if (comprar) comprar.addEventListener('click', () => colocarNoCarrinho(comprar, true));
+
+    const chat = Ui.$('#chat-lote');
+    if (chat) chat.addEventListener('click', ev => { if (!Ui.exigirLoginChat()) ev.preventDefault(); });
+
+    const frete = Ui.$('#form-frete');
+    if (!frete) return;
+    const cep = frete.elements.namedItem('cep');
+    Ui.mascara(cep, 'cep');
+    frete.addEventListener('submit', ev => {
+      ev.preventDefault();
+      calcularFrete(cep.value, true);
+    });
+    if (cepFrete) calcularFrete(cepFrete, false);
+  }
+
+  // `pedido` diz se a pessoa clicou em Calcular. Só nesse caso sai o evento:
+  // refazer a conta ao mudar a quantidade não é um novo cálculo dela.
+  async function calcularFrete(cep, pedido) {
+    const cotacao = ++ultimaCotacao;
+    const campoQtd = Ui.$('#pdp .qtd input');
+    const quantidade = campoQtd ? Number(campoQtd.value) : 1;
+    const alvo = Ui.$('#frete-resultado');
+    alvo.innerHTML = '<div class="carregando-linha"><span class="spinner"></span> Calculando</div>';
+    let html;
+    try {
+      const opcoes = await Api.cotarFrete(cep, { produtoId: produto.id, quantidade });
+      if (cotacao !== ultimaCotacao) return;
+      cepFrete = cep;
+      html = `${Ui.listaFrete(opcoes)}<p class="dica">Para ${quantidade} × ${Ui.esc(produto.nome)}. O valor final sai no carrinho.</p>`;
+      if (pedido) {
+        // Sem o CEP de propósito: ele não deve ir para a medição.
+        window.dispatchEvent(new CustomEvent('frete:calculado', { detail: { produto, quantidade, opcoes } }));
+      }
+    } catch (erro) {
+      if (cotacao !== ultimaCotacao) return;
+      cepFrete = '';
+      html = `<p class="dica dica--erro">${Ui.esc(erro.message)}</p>`;
+    }
+    Ui.$('#frete-resultado').innerHTML = html;
   }
 
   async function colocarNoCarrinho(botao, irParaCarrinho) {
@@ -130,6 +183,6 @@
     }
   }
 
-  Ui.ligarQtd(main);
+  Ui.ligarQtd(main, () => { if (cepFrete) calcularFrete(cepFrete, false); });
   carregar();
 })();

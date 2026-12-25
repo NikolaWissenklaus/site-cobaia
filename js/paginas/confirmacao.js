@@ -38,12 +38,18 @@
 
   function renderizar() {
     const pago = pedido.status === 'pago';
+    const cancelado = pedido.status === 'cancelado';
     const pg = pedido.pagamento;
     const email = Ui.esc(pedido.entrega.contato.email);
 
     let titulo = 'Pedido confirmado!';
-    let texto = `Já estamos separando suas frutas. Mandamos os detalhes para <strong>${email}</strong>.`;
-    if (!pago) {
+    let texto = `É só uma simulação: nada será entregue. Numa loja de verdade, os detalhes iriam para <strong>${email}</strong>, mas aqui nenhum e-mail é enviado.`;
+    if (cancelado) {
+      titulo = 'Pedido cancelado';
+      texto = pedido.reembolsado
+        ? 'Numa loja de verdade, o valor seria devolvido. Aqui nada foi cobrado.'
+        : 'O pedido foi cancelado antes do pagamento.';
+    } else if (!pago) {
       titulo = 'Falta só simular o pagamento';
       texto = pg.forma === 'pix'
         ? 'Esta loja é uma simulação e não gera Pix de verdade. Use o botão abaixo para simular o pagamento.'
@@ -52,7 +58,7 @@
 
     main.innerHTML = `${Ui.passos(3)}
       <section class="sucesso">
-        <div class="sucesso__icone ${pago ? '' : 'sucesso__icone--espera'}">${Ui.icone(pago ? 'check' : 'relogio', 44)}</div>
+        <div class="sucesso__icone ${pago ? '' : 'sucesso__icone--espera'}">${Ui.icone(pago ? 'check' : cancelado ? 'alerta' : 'relogio', 44)}</div>
         <h1>${titulo}</h1>
         <p>${texto}</p>
         <p class="sucesso__numero">Pedido <strong>#${pedido.id}</strong> · feito em ${dataHora(pedido.criadoEm)}</p>
@@ -60,7 +66,7 @@
 
       <div class="checkout">
         <div class="coluna">
-          ${pago ? '' : pg.forma === 'pix' ? blocoPix() : blocoBoleto()}
+          ${pago || cancelado ? '' : pg.forma === 'pix' ? blocoPix() : blocoBoleto()}
           <section class="painel">
             <h2>Acompanhe seu pedido</h2>
             ${linhaDoTempo()}
@@ -76,6 +82,7 @@
           ${Ui.resumo(pedido)}
           <p class="pagamento-info">${descricaoPagamento()}</p>
           <a class="btn btn--bloco" href="index.html">Continuar comprando</a>
+          <a class="link-voltar" href="conta.html">${Ui.icone('pacote', 18)} Meus pedidos</a>
         </aside>
       </div>`;
 
@@ -89,8 +96,8 @@
       const parcelas = pg.parcelas > 1 ? `${pg.parcelas}x de ${Ui.brl(pg.valorParcela)}` : 'à vista';
       return `${Ui.icone('cartao', 20)} <span>${pg.bandeira} final ${pg.final}, ${parcelas}</span>`;
     }
-    if (pg.forma === 'pix') return `${Ui.icone('pix', 20)} <span>Pix simulado, ${pedido.status === 'pago' ? 'recebido' : 'aguardando'}</span>`;
-    return `${Ui.icone('boleto', 20)} <span>Boleto simulado, ${pedido.status === 'pago' ? 'compensado' : 'aguardando'}</span>`;
+    if (pg.forma === 'pix') return `${Ui.icone('pix', 20)} <span>Pix simulado, ${{ pago: 'recebido', cancelado: 'cancelado' }[pedido.status] || 'aguardando'}</span>`;
+    return `${Ui.icone('boleto', 20)} <span>Boleto simulado, ${{ pago: 'compensado', cancelado: 'cancelado' }[pedido.status] || 'aguardando'}</span>`;
   }
 
   function blocoPix() {
@@ -150,11 +157,14 @@
   function linhaDoTempo() {
     const pago = pedido.status === 'pago';
     const retirada = pedido.entrega.opcao.id === 'retirada';
-    const etapas = [
+    const etapas = pedido.status === 'cancelado' ? [
+      { titulo: 'Pedido recebido', detalhe: dataHora(pedido.criadoEm), estado: 'feito' },
+      { titulo: 'Pedido cancelado', detalhe: dataHora(pedido.canceladoEm), estado: 'agora' }
+    ] : [
       { titulo: 'Pedido recebido', detalhe: dataHora(pedido.criadoEm), estado: 'feito' },
       {
         titulo: pago ? 'Pagamento aprovado' : 'Aguardando pagamento',
-        detalhe: pago ? dataHora(pedido.pagoEm) : 'Assim que cair, avisamos por e-mail',
+        detalhe: pago ? dataHora(pedido.pagoEm) : 'Use o botão de simular para continuar',
         estado: pago ? 'feito' : 'agora'
       },
       { titulo: 'Separando as frutas', detalhe: 'Escolhemos uma por uma', estado: pago ? 'agora' : '' },

@@ -49,7 +49,8 @@
   function dbInicial() {
     return {
       produtos: window.CATALOGO.map(p => ({ ...p })),
-      carrinho: { itens: [], entrega: null },
+      carrinho: { itens: [], entrega: null, cupom: null },
+      favoritos: [],
       pedidos: [],
       proximoPedido: 48213
     };
@@ -64,7 +65,10 @@
     }
     if (bruto) {
       try {
-        return JSON.parse(bruto);
+        const db = JSON.parse(bruto);
+        // Bancos criados antes dos favoritos não têm essa lista.
+        db.favoritos = db.favoritos || [];
+        return db;
       } catch (e) {
         console.warn('[api] banco ilegível, recriando');
       }
@@ -109,6 +113,18 @@
         }
       }, espera);
     });
+  }
+
+  // Avisa o resultado para quem estiver ouvindo em window (a coleta do GA4, por
+  // exemplo), porque o retorno das chamadas só chega na página que chamou.
+  function emitir(nome, detail) {
+    window.dispatchEvent(new CustomEvent(nome, { detail: clonar(detail) }));
+  }
+
+  // Versão do pedido que pode ir em evento: sem contato, endereço nem cartão.
+  function pedidoSemDadosPessoais(p) {
+    const { entrega, pagamento, uid, ...resto } = p;
+    return { ...resto, formaPagamento: pagamento.forma, formaEntrega: entrega.opcao.nome };
   }
 
   function log(metodo, caminho, status, detalhe) {
@@ -176,6 +192,35 @@
     return Array.from({ length: vezes }, (_, i) => ({ vezes: i + 1, valor: arred(total / (i + 1)) }));
   }
 
+  // Diz por que um cupom não vale para esse subtotal, ou null se ele vale.
+  function problemaNoCupom(codigo, subtotal) {
+    const cupom = Object.hasOwn(window.CUPONS, codigo) ? window.CUPONS[codigo] : null;
+    if (!cupom) return { motivo: 'inexistente', mensagem: 'Esse cupom não existe', status: 404 };
+    if (cupom.validade && new Date() > new Date(`${cupom.validade}T23:59:59`)) {
+      return { motivo: 'vencido', mensagem: 'Esse cupom já venceu', status: 410 };
+    }
+    if (cupom.minimo && subtotal < cupom.minimo) {
+      return { motivo: 'valor-minimo', mensagem: `Esse cupom vale para compras a partir de R$ ${cupom.minimo}`, status: 422 };
+    }
+    return null;
+  }
+
+  // O cupom continua no carrinho mesmo quando para de valer (tirou itens e ficou
+  // abaixo do mínimo). Ele só não desconta, e volta a valer se o subtotal subir.
+  function calcularCupom(codigo, subtotal) {
+    if (!codigo) return null;
+    const problema = problemaNoCupom(codigo, subtotal);
+    const cupom = window.CUPONS[codigo] || {};
+    const valor = cupom.tipo === 'percentual' ? subtotal * cupom.valor / 100 : cupom.valor;
+    return {
+      codigo,
+      descricao: cupom.descricao || '',
+      valido: !problema,
+      aviso: problema ? problema.mensagem : null,
+      desconto: problema ? 0 : arred(Math.min(valor, subtotal))
+    };
+  }
+
   // Junta os itens do carrinho com os dados atuais dos produtos e calcula os
   // totais. Preço e frete são sempre recalculados aqui, nunca vêm da página.
   function montarCarrinho(db, forma = null) {
@@ -208,7 +253,11 @@
       }
     }
 
-    const desconto = forma === 'pix' ? arred(subtotal * DESCONTO_PIX) : 0;
+    // Primeiro o cupom, depois os 5% do Pix sobre o que sobrou.
+    const cupom = calcularCupom(db.carrinho.cupom, subtotal);
+    const descontoCupom = cupom ? cupom.desconto : 0;
+    const descontoPix = forma === 'pix' ? arred((subtotal - descontoCupom) * DESCONTO_PIX) : 0;
+    const desconto = arred(descontoCupom + descontoPix);
     const total = arred(subtotal - desconto + (frete || 0));
 
     return {
@@ -217,6 +266,9 @@
       subtotal,
       economia,
       frete,
+      cupom,
+      descontoCupom,
+      descontoPix,
       desconto,
       total,
       entrega,
@@ -366,16 +418,52 @@
   function removerDoCarrinho(produtoId) {
     return requisicao('DELETE', `/carrinho/itens/${produtoId}`, db => {
       db.carrinho.itens = db.carrinho.itens.filter(i => i.produtoId !== produtoId);
-      if (!db.carrinho.itens.length) db.carrinho.entrega = null;
+      if (!db.carrinho.itens.length) {
+        db.carrinho.entrega = null;
+        db.carrinho.cupom = null;
+      }
       return montarCarrinho(db);
     });
   }
 
-  function cotarFrete(cep) {
+  function aplicarCupom(texto) {
+    const codigo = String(texto || '').trim().toUpperCase();
+    let motivo = null;
+    return requisicao('POST', '/carrinho/cupom', db => {
+      if (!db.carrinho.itens.length) throw new ApiError('Seu carrinho está vazio', 409);
+      const problema = problemaNoCupom(codigo, montarCarrinho(db).subtotal);
+      if (problema) {
+        motivo = problema.motivo;
+        throw new ApiError(problema.mensagem, problema.status, 'cupom');
+      }
+      db.carrinho.cupom = codigo;
+      return montarCarrinho(db);
+    }).then(carrinho => {
+      emitir('cupom:resultado', { codigo, valido: true, motivo: null, desconto: carrinho.descontoCupom });
+      return carrinho;
+    }, erro => {
+      if (motivo) emitir('cupom:resultado', { codigo, valido: false, motivo, desconto: 0 });
+      throw erro;
+    });
+  }
+
+  function removerCupom() {
+    return requisicao('DELETE', '/carrinho/cupom', db => {
+      db.carrinho.cupom = null;
+      return montarCarrinho(db);
+    });
+  }
+
+  // Sem `produto`, cota para o carrinho. Com `produto`, cota como se a compra
+  // fosse só dele, que é o caso da página do produto.
+  function cotarFrete(cep, { produtoId = null, quantidade = 1 } = {}) {
     const limpo = String(cep || '').replace(/\D/g, '');
     return requisicao('GET', `/frete?cep=${limpo}`, db => {
       if (limpo.length !== 8) throw new ApiError('CEP inválido', 422, 'cep');
-      return opcoesDeFrete(limpo, montarCarrinho(db).subtotal);
+      const subtotal = produtoId
+        ? arred(acharProduto(db, produtoId).preco * quantidadeValida(quantidade))
+        : montarCarrinho(db).subtotal;
+      return opcoesDeFrete(limpo, subtotal);
     });
   }
 
@@ -449,6 +537,8 @@
 
       const pedido = {
         id: numero,
+        // Dono do pedido, para "Meus pedidos" mostrar só os de quem está logado.
+        uid: window.uid || null,
         criadoEm: agora.toISOString(),
         pagoEm: status === 'pago' ? agora.toISOString() : null,
         status,
@@ -470,6 +560,9 @@
         subtotal: carrinho.subtotal,
         economia: carrinho.economia,
         frete: carrinho.frete,
+        cupom: carrinho.cupom && carrinho.cupom.valido ? carrinho.cupom : null,
+        descontoCupom: carrinho.descontoCupom,
+        descontoPix: carrinho.descontoPix,
         desconto: carrinho.desconto,
         total: carrinho.total,
         entrega: carrinho.entrega,
@@ -477,7 +570,7 @@
       };
 
       db.pedidos.unshift(pedido);
-      db.carrinho = { itens: [], entrega: null };
+      db.carrinho = { itens: [], entrega: null, cupom: null };
       return pedido;
     }, 900);
   }
@@ -495,6 +588,7 @@
     return requisicao('POST', `/pedidos/${id}/pagamento`, db => {
       const pedido = db.pedidos.find(p => p.id === String(id));
       if (!pedido) throw new ApiError('Pedido não encontrado', 404);
+      if (pedido.status === 'cancelado') throw new ApiError('Esse pedido foi cancelado', 409);
       if (pedido.status !== 'pago') {
         pedido.status = 'pago';
         pedido.pagoEm = new Date().toISOString();
@@ -502,6 +596,77 @@
       return pedido;
     }, 600);
   }
+
+  // Pedidos antigos não têm uid gravado e aparecem para qualquer login.
+  function listarPedidos() {
+    return requisicao('GET', '/pedidos', db => db.pedidos.filter(p => !p.uid || p.uid === window.uid));
+  }
+
+  // Devolve as frutas ao estoque. Só há reembolso se o pedido já estava pago.
+  function cancelarPedido(id) {
+    return requisicao('POST', `/pedidos/${id}/cancelamento`, db => {
+      const pedido = db.pedidos.find(p => p.id === String(id));
+      if (!pedido) throw new ApiError('Pedido não encontrado', 404);
+      if (pedido.status === 'cancelado') throw new ApiError('Esse pedido já foi cancelado', 409);
+      pedido.reembolsado = pedido.status === 'pago';
+      pedido.status = 'cancelado';
+      pedido.canceladoEm = new Date().toISOString();
+      for (const item of pedido.itens) {
+        const produto = db.produtos.find(p => p.id === item.produto.id);
+        if (produto) produto.estoque += item.quantidade;
+      }
+      return pedido;
+    }).then(pedido => {
+      emitir('pedido:cancelado', { reembolsado: pedido.reembolsado, pedido: pedidoSemDadosPessoais(pedido) });
+      return pedido;
+    });
+  }
+
+  // Põe os itens de um pedido de volta no carrinho, até onde o estoque deixa.
+  function comprarDeNovo(id) {
+    return requisicao('POST', `/pedidos/${id}/recompra`, db => {
+      const pedido = db.pedidos.find(p => p.id === String(id));
+      if (!pedido) throw new ApiError('Pedido não encontrado', 404);
+      const adicionados = [];
+      let completo = true;
+      for (const item of pedido.itens) {
+        const produto = acharProduto(db, item.produto.id);
+        const noCarrinho = db.carrinho.itens.find(i => i.produtoId === produto.id);
+        const livre = produto.estoque - (noCarrinho ? noCarrinho.quantidade : 0);
+        const quantidade = Math.min(item.quantidade, livre);
+        if (quantidade < item.quantidade) completo = false;
+        if (quantidade <= 0) continue;
+        if (noCarrinho) noCarrinho.quantidade += quantidade;
+        else db.carrinho.itens.push({ produtoId: produto.id, quantidade });
+        adicionados.push({ produto, quantidade });
+      }
+      if (!adicionados.length) throw new ApiError('Não há estoque para repetir esse pedido', 409);
+      return { itens: adicionados, completo };
+    }).then(resposta => {
+      emitir('pedido:recomprado', { pedidoId: String(id), itens: resposta.itens });
+      return resposta;
+    });
+  }
+
+  function alternarFavorito(produtoId) {
+    return requisicao('POST', `/favoritos/${produtoId}`, db => {
+      const produto = acharProduto(db, produtoId);
+      const favorito = !db.favoritos.includes(produtoId);
+      if (favorito) db.favoritos.unshift(produtoId);
+      else db.favoritos = db.favoritos.filter(id => id !== produtoId);
+      return { favorito, produto };
+    }).then(resposta => {
+      emitir('favoritos:mudou', { acao: resposta.favorito ? 'adicionou' : 'removeu', produto: resposta.produto });
+      return resposta;
+    });
+  }
+
+  function listarFavoritos() {
+    return requisicao('GET', '/favoritos', db => db.favoritos.map(id => db.produtos.find(p => p.id === id)).filter(Boolean));
+  }
+
+  // Leitura síncrona para o card já nascer com o coração certo.
+  const ehFavorito = id => lerDb().favoritos.includes(id);
 
   function resetarLoja() {
     return requisicao('POST', '/admin/reset', db => {
@@ -524,11 +689,19 @@
     adicionarAoCarrinho,
     alterarQuantidade,
     removerDoCarrinho,
+    aplicarCupom,
+    removerCupom,
     cotarFrete,
     salvarEntrega,
     finalizarPedido,
     obterPedido,
     confirmarPagamento,
+    listarPedidos,
+    cancelarPedido,
+    comprarDeNovo,
+    alternarFavorito,
+    listarFavoritos,
+    ehFavorito,
     resetarLoja,
     resumoRapido,
     bandeira,

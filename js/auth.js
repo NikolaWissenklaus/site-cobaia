@@ -1,9 +1,12 @@
 /*
  * Login de mentira, só no navegador.
  *
- * Quem entra pela home digita um nome qualquer. O que fica guardado é o
- * SHA-256 desse nome: na variável global `uid` e no localStorage, para o valor
- * continuar disponível em todas as páginas até o logout.
+ * Em conta.html a pessoa faz login ou cadastro com um nome qualquer. O que fica
+ * guardado é o SHA-256 desse nome: na variável global `uid` e no localStorage,
+ * para o valor continuar disponível em todas as páginas até o logout.
+ *
+ * Login e cadastro dão no mesmo resultado. O que muda é a `acao` que vai no
+ * evento `auth:mudou`: 'login', 'cadastro', 'logout' ou 'outra-aba'.
  */
 var uid;
 
@@ -21,7 +24,9 @@ var uid;
     }
   }
 
-  function gravarUid(valor) {
+  const avisar = acao => window.dispatchEvent(new CustomEvent('auth:mudou', { detail: { acao, uid } }));
+
+  function gravarUid(valor, acao) {
     uid = valor;
     try {
       if (valor) localStorage.setItem(UID_KEY, valor);
@@ -29,7 +34,7 @@ var uid;
     } catch (e) {
       // segue só em memória
     }
-    window.dispatchEvent(new CustomEvent('auth:mudou'));
+    avisar(acao);
   }
 
   const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
@@ -91,23 +96,26 @@ var uid;
   window.addEventListener('storage', ev => {
     if (ev.key !== UID_KEY && ev.key !== null) return;
     uid = lerUid();
-    window.dispatchEvent(new CustomEvent('auth:mudou'));
+    avisar('outra-aba');
   });
+
+  async function identificar(nome, acao) {
+    const limpo = String(nome || '').trim();
+    if (!limpo) throw new Error('Digite um nome para continuar');
+    gravarUid(await sha256(limpo), acao);
+    return uid;
+  }
 
   window.Auth = {
     sha256,
     sha256Manual,
     logado: () => Boolean(uid),
 
-    async entrar(nome) {
-      const limpo = String(nome || '').trim();
-      if (!limpo) throw new Error('Digite um nome para entrar');
-      gravarUid(await sha256(limpo));
-      return uid;
-    },
+    entrar: nome => identificar(nome, 'login'),
+    cadastrar: nome => identificar(nome, 'cadastro'),
 
     sair() {
-      gravarUid(undefined);
+      gravarUid(undefined, 'logout');
     }
   };
 })();
